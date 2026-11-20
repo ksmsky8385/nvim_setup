@@ -161,21 +161,21 @@ end
 
 ensure_rg()
 
-local function latest_lazygit_download_url()
+local function latest_release_download_url(tool, repository)
     local api_result = vim.fn.system({
         "curl",
         "-fsSL",
-        "https://api.github.com/repos/jesseduffield/lazygit/releases/latest",
+        "https://api.github.com/repos/" .. repository .. "/releases/latest",
     })
 
     if vim.v.shell_error ~= 0 then
-        return nil, "lazygit 최신 릴리즈 조회 실패: " .. api_result
+        return nil, tool .. " 최신 릴리즈 조회 실패: " .. api_result
     end
 
     local ok, release = pcall(vim.json.decode, api_result)
 
     if not ok or type(release) ~= "table" or type(release.assets) ~= "table" then
-        return nil, "lazygit 릴리즈 응답 파싱 실패"
+        return nil, tool .. " 릴리즈 응답 파싱 실패"
     end
 
     for _, asset in ipairs(release.assets) do
@@ -193,29 +193,29 @@ local function latest_lazygit_download_url()
         end
     end
 
-    return nil, "lazygit Linux x86_64 릴리즈 파일을 찾지 못했습니다."
+    return nil, tool .. " Linux x86_64 릴리즈 파일을 찾지 못했습니다."
 end
 
-local function ensure_lazygit()
-    local lazygit_path = local_bin .. "/lazygit"
+local function ensure_release_tool(tool, repository)
+    local executable_path = local_bin .. "/" .. tool
 
-    if executable("lazygit") or executable(lazygit_path) then
+    if executable(tool) or executable(executable_path) then
         return
     end
 
     if
-        not ensure_dir(local_bin, "lazygit")
-        or not ensure_command("curl", "lazygit")
-        or not ensure_command("tar", "lazygit")
-        or not ensure_command("cp", "lazygit")
-        or not ensure_command("chmod", "lazygit")
+        not ensure_dir(local_bin, tool)
+        or not ensure_command("curl", tool)
+        or not ensure_command("tar", tool)
+        or not ensure_command("cp", tool)
+        or not ensure_command("chmod", tool)
     then
         return
     end
 
-    vim.notify("lazygit이 없어서 ~/.local/bin에 자동 설치합니다.")
+    vim.notify(tool .. "이 없어서 ~/.local/bin에 자동 설치합니다.")
 
-    local url, url_error = latest_lazygit_download_url()
+    local url, url_error = latest_release_download_url(tool, repository)
 
     if not url then
         vim.notify(url_error, vim.log.levels.ERROR)
@@ -230,7 +230,7 @@ local function ensure_lazygit()
     end
 
     local tar_path = tmp .. "/" .. filename
-    local extract_dir = tmp .. "/lazygit-install"
+    local extract_dir = tmp .. "/" .. tool .. "-install"
 
     local curl_result = vim.fn.system({
         "curl",
@@ -241,13 +241,13 @@ local function ensure_lazygit()
     })
 
     if vim.v.shell_error ~= 0 then
-        vim.notify("lazygit 다운로드 실패: " .. curl_result, vim.log.levels.ERROR)
+        vim.notify(tool .. " 다운로드 실패: " .. curl_result, vim.log.levels.ERROR)
         return
     end
 
     vim.fn.delete(extract_dir, "rf")
 
-    if not ensure_dir(extract_dir, "lazygit extract") then
+    if not ensure_dir(extract_dir, tool .. " extract") then
         return
     end
 
@@ -260,43 +260,48 @@ local function ensure_lazygit()
     })
 
     if vim.v.shell_error ~= 0 then
-        vim.notify("lazygit 압축 해제 실패: " .. tar_result, vim.log.levels.ERROR)
+        vim.notify(tool .. " 압축 해제 실패: " .. tar_result, vim.log.levels.ERROR)
         return
     end
 
-    if vim.fn.filereadable(extract_dir .. "/lazygit") == 0 then
-        notify_error("lazygit 압축 해제 결과 파일을 찾지 못했습니다: " .. extract_dir .. "/lazygit")
+    if vim.fn.filereadable(extract_dir .. "/" .. tool) == 0 then
+        notify_error(tool .. " 압축 해제 결과 파일을 찾지 못했습니다: " .. extract_dir .. "/" .. tool)
         return
     end
 
     local cp_result = vim.fn.system({
         "cp",
-        extract_dir .. "/lazygit",
-        lazygit_path,
+        extract_dir .. "/" .. tool,
+        executable_path,
     })
 
     if vim.v.shell_error ~= 0 then
-        vim.notify("lazygit 복사 실패: " .. cp_result, vim.log.levels.ERROR)
+        vim.notify(tool .. " 복사 실패: " .. cp_result, vim.log.levels.ERROR)
         return
     end
 
     local chmod_result = vim.fn.system({
         "chmod",
         "+x",
-        lazygit_path,
+        executable_path,
     })
 
     if vim.v.shell_error ~= 0 then
-        notify_error("lazygit 실행 권한 설정 실패: " .. chmod_result)
+        notify_error(tool .. " 실행 권한 설정 실패: " .. chmod_result)
         return
     end
 
-    if not executable(lazygit_path) then
-        notify_error("lazygit 설치 후 실행 파일 확인 실패: " .. lazygit_path)
+    if not executable(executable_path) then
+        notify_error(tool .. " 설치 후 실행 파일 확인 실패: " .. executable_path)
         return
     end
 
-    vim.notify("lazygit 설치 완료: " .. lazygit_path)
+    vim.notify(tool .. " 설치 완료: " .. executable_path)
 end
 
-ensure_lazygit()
+ensure_release_tool("lazygit", "jesseduffield/lazygit")
+
+local platform = vim.loop.os_uname()
+if platform.sysname == "Linux" and platform.machine == "x86_64" then
+    ensure_release_tool("lazydocker", "jesseduffield/lazydocker")
+end
