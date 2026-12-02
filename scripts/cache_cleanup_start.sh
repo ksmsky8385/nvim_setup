@@ -1,39 +1,33 @@
 #!/usr/bin/env bash
 
 set -u
+shopt -s nullglob dotglob
 
-# Clean both the default and a relocated Codex home, without duplicates.
-CODEX_DATA_DIRS=("$HOME/.codex")
-if [ -n "${CODEX_HOME:-}" ] && [ "$CODEX_HOME" != "$HOME/.codex" ]; then
-    CODEX_DATA_DIRS+=("$CODEX_HOME")
-fi
+usb_home="/media/seunkang/KSM's USB/42_home"
+home_dir=$(realpath -e -- "$HOME") || exit 1
 
-# 대화 내역을 제외한 기타 캐시 경로를 이 배열에서 자유롭게 추가하거나 제거하세요.
-# 반드시 절대 경로를 사용하고, 경로별로 큰따옴표를 유지하세요.
-OTHER_CACHE_PATHS=(
-    "$HOME/.cache/nvim"
-    "$HOME/.cache/antigravity"
-    "$HOME/.gemini/antigravity-cli"
-    "$HOME/.cache/codex"
-)
+# 절대 경로를 사용하고, 다시 받을 수 있는 캐시만 추가하세요.
+cache_paths=(
+  "$HOME"/.npm/_cacache # npm으로 업데이트한 Codex 다운로드도 여기 저장됩니다.
+  "$HOME"/.cache/{pip,uv,yarn,pnpm}
+  "$HOME"/.cargo/registry/cache
+  "$HOME"/.gradle/caches/modules-2/files-2.1
 
-for codex_dir in "${CODEX_DATA_DIRS[@]}"; do
-    OTHER_CACHE_PATHS+=(
-        "$codex_dir/tmp"
-        "$codex_dir/log"
-        "$codex_dir/logs"
-    )
-done
+  "$HOME"/.cache/{zen,google-chrome,chromium,mozilla}
+  "$HOME"/.cache/{gnome-software,flatpak,nvim,fontconfig,mesa_shader_cache,gitstatus,gstreamer-1.0}
+  "$HOME"/.local/share/pingoose/cache
+  "$HOME"/.var/app/{org.mozilla.firefox,com.slack.Slack,io.github.jeffshee.Hidamari,org.flameshot.Flameshot}/cache
 
-# Codex 대화 본문입니다. 캐시와 분리하여 필요할 때만 삭제합니다.
-CONVERSATION_PATHS=()
-for codex_dir in "${CODEX_DATA_DIRS[@]}"; do
-    CONVERSATION_PATHS+=("$codex_dir/sessions")
-done
+  "$HOME"/.config/google-chrome/{GraphiteDawnCache,GrShaderCache,ShaderCache}
+  "$HOME"/.config/google-chrome/{Default,Profile\ *}/{Cache,Code\ Cache,GPUCache,DawnWebGPUCache,DawnGraphiteCache,Service\ Worker/CacheStorage}
+  "$HOME"/.config/{Slack,obsidian,Code,GitHub\ Desktop}/{Cache,Code\ Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache}
+  "$HOME"/.config/Slack/Service\ Worker/CacheStorage
+  "$HOME"/.config/obsidian/Partitions/*/{Cache,Code\ Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache}
+  "$HOME"/.config/Code/CachedData
 
-# 브라우저와 데스크톱 앱에서 다시 생성할 수 있는 캐시 경로입니다.
-# 앱 프로필, 쿠키, 로그인 정보, 확장 프로그램 데이터는 포함하지 않습니다.
-APP_CACHE_PATHS=(
+  "$usb_home"/.cache/google-chrome/Default/{Cache,Code\ Cache,GPUCache}
+  "$usb_home"/.cache/{chatgpt,ChatGPT}/{Default,codex-browser-app}/{Cache,Code\ Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache}
+  "$HOME"/.var/app/com.slack.Slack/config/Slack/{Cache,Code\ Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,Service\ Worker/CacheStorage}
     "$HOME/.var/app/app.zen_browser.zen/cache"
     "$HOME/.var/app/com.discordapp.Discord/cache"
     "$HOME/.var/app/com.discordapp.Discord/config/discord/Cache"
@@ -52,11 +46,6 @@ APP_CACHE_PATHS=(
     "$HOME/.var/app/io.github.freedoom.Phase1/cache"
     "$HOME/.var/app/com.github.tchx84.Flatseal/cache"
     "$HOME/snap/firefox/common/.cache"
-    "$HOME/.config/google-chrome/Default/Cache"
-    "$HOME/.config/google-chrome/Default/Code Cache"
-    "$HOME/.config/google-chrome/Default/GPUCache"
-    "$HOME/.config/google-chrome/GrShaderCache"
-    "$HOME/.config/google-chrome/ShaderCache"
     "$HOME/.config/google-chrome/Crash Reports"
     "$HOME/.config/google-chrome/component_crx_cache"
     "$HOME/.config/google-chrome/optimization_guide_model_store"
@@ -72,194 +61,127 @@ APP_CACHE_PATHS=(
     "$HOME/.config/discord/Code Cache"
     "$HOME/.config/discord/GPUCache"
     "$HOME/.config/discord/logs"
-    "$HOME/.config/GitHub Desktop/Cache"
-    "$HOME/.config/GitHub Desktop/Code Cache"
-    "$HOME/.config/GitHub Desktop/GPUCache"
     "$HOME/.config/GitHub Desktop/logs"
     "$HOME/.nvm/.cache"
-    "$HOME/.npm/_cacache"
     "$HOME/.npm/_npx"
     "$HOME/.npm/_logs"
+  "$HOME"/.cache/{antigravity,codex}
 )
 
-# Codex standalone updater keeps every installed version under this directory.
-# The release referenced by `current` is retained and only older releases are removed.
-CODEX_RELEASES_DIRS=()
-for codex_dir in "${CODEX_DATA_DIRS[@]}"; do
-    CODEX_RELEASES_DIRS+=("$codex_dir/packages/standalone/releases")
+# 설정된 Codex 홈은 USB 등 다른 파일시스템에 있을 수 있습니다.
+release_roots=()
+conversation_paths=()
+for configured_home in "$HOME/.codex" "${CODEX_HOME:-}"; do
+    [[ $configured_home == /* && -d $configured_home ]] || continue
+    codex_dir=$(realpath -e -- "$configured_home") || continue
+    [[ $codex_dir != / && $codex_dir != "$home_dir" ]] || continue
+    release_root="$codex_dir/packages/standalone/releases"
+    if [[ " ${release_roots[*]} " == *" $release_root "* ]]; then
+        continue
+    fi
+    release_roots+=("$release_root")
+    conversation_paths+=("$codex_dir/sessions")
+    cache_paths+=("$codex_dir/tmp" "$codex_dir/log" "$codex_dir/logs")
 done
 
-is_safe_target() {
-    local target="${1%/}"
-
-    [ -n "$target" ] || return 1
-    [ "${target#/}" != "$target" ] || return 1
-
-    case "$target" in
-        "/" | "$HOME") return 1 ;;
-    esac
-
-    return 0
+is_safe_dir() {
+    local path=$1
+    [[ -d $path && -O $path && -r $path && -x $path &&
+        $(realpath -e -- "$path") == "$path" ]] &&
+        ! mountpoint -q -- "$path"
 }
 
-ask_to_delete() {
-    local label="$1"
-    local answer
-
-    printf "위 %s 경로를 삭제하시겠습니까? [y/N] " "$label"
-    read -r answer
-
-    case "$answer" in
-        "y" | "Y" | "yes" | "YES") return 0 ;;
-        *) return 1 ;;
-    esac
+collect_targets() {
+    local path release_root release active
+    targets=()
+    if [[ $1 == 1 || $1 == 4 ]]; then
+        for release_root in "${release_roots[@]}"; do
+            is_safe_dir "$release_root" || continue
+            active=$(realpath -e -- "${release_root%/releases}/current") || continue
+            [[ ${active%/*} == "$release_root" && -d $active ]] || continue
+            for release in "$release_root"/*; do
+                [[ $release != "$active" ]] && targets+=("$release")
+            done
+        done
+    fi
+    if [[ $1 == 2 || $1 == 4 ]]; then
+        for path in "${cache_paths[@]}"; do
+            # 홈 자체가 심볼릭 링크인 환경에서도 하위 링크는 따라가지 않습니다.
+            [[ $path != "$HOME/"* ]] || path=$home_dir/${path#"$HOME/"}
+            targets+=("$path")
+        done
+    fi
+    if [[ $1 == 3 || $1 == 4 ]]; then
+        targets+=("${conversation_paths[@]}")
+    fi
 }
 
-delete_paths() {
-    local target
-    local deleted_count=0
-    local -a paths=("$@")
+cleanup() {
+    local path answer active parent
+    local count=0 failures=0
+    local -a targets entries previewed=()
+    collect_targets "$1"
 
-    for target in "${paths[@]}"; do
-        target="${target%/}"
-
-        if ! is_safe_target "$target"; then
-            echo "건너뜀: 안전하지 않은 경로입니다: $target"
-            continue
-        fi
-
-        if [ ! -e "$target" ] && [ ! -L "$target" ]; then
-            echo "건너뜀: 경로가 없습니다: $target"
-            continue
-        fi
-
-        rm -rf -- "$target"
-        echo "삭제 완료: $target"
-        deleted_count=$((deleted_count + 1))
+    for path in "${targets[@]}"; do
+        is_safe_dir "$path" || continue
+        entries=("$path"/*)
+        (( ${#entries[@]} )) || continue
+        printf '\n%s\n' "$path"
+        du -shx -- "$path" || continue
+        printf '  %q\n' "${entries[@]##*/}"
+        previewed+=("$path")
     done
+    if (( ${#previewed[@]} == 0 )); then
+        echo "삭제할 대상이 없습니다."
+        return
+    fi
 
-    DELETED_PATH_COUNT="$deleted_count"
-}
+    if [[ $1 == 2 ]]; then
+        printf '\n위 캐시를 비우시겠습니까? [Y/n] '
+    else
+        [[ $1 == 1 ]] || echo "주의: 삭제한 Codex 대화 내역은 복구할 수 없습니다."
+        printf '\n위 대상을 삭제하시겠습니까? [y/N] '
+    fi
+    if ! IFS= read -r answer; then
+        echo "삭제를 취소했습니다."
+        return
+    fi
+    case $answer in
+        y|Y|yes|YES) ;;
+        "") [[ $1 == 2 ]] || { echo "삭제를 취소했습니다."; return; } ;;
+        *) echo "삭제를 취소했습니다."; return ;;
+    esac
 
-delete_old_codex_releases() {
-    local current_release=""
-    local current_link
-    local releases_dir
-    local release
-    local release_path
-    local deleted_release_count=0
-
-    for releases_dir in "${CODEX_RELEASES_DIRS[@]}"; do
-        if [ ! -d "$releases_dir" ]; then
-            echo "건너뜀: 경로가 없습니다: $releases_dir"
+    for path in "${previewed[@]}"; do
+        if ! is_safe_dir "$path"; then
+            printf '경로가 변경되어 건너뜁니다: %s\n' "$path"
+            failures=$((failures + 1))
             continue
         fi
-
-        current_link="${releases_dir%/releases}/current"
-        current_release=""
-        if [ -e "$current_link" ]; then
-            current_release="$(cd -P -- "$current_link" 2>/dev/null && pwd)"
-        fi
-
-        if [ -z "$current_release" ]; then
-            echo "건너뜀: 현재 Codex 패키지를 확인할 수 없습니다: $current_link"
-            continue
-        fi
-
-        for release in "$releases_dir"/*; do
-            [ -e "$release" ] || continue
-
-            release_path="$(cd -P -- "$release" 2>/dev/null && pwd)" || continue
-            if [ "$release_path" = "$current_release" ]; then
-                echo "유지: 현재 Codex 패키지: $release"
+        parent=${path%/*}
+        if [[ $parent == */packages/standalone/releases ]]; then
+            active=$(realpath -e -- "${parent%/releases}/current" 2>/dev/null) || active=
+            if [[ ${active%/*} != "$parent" || ! -d $active || $active == "$path" ]]; then
+                printf '현재 버전이 변경되어 건너뜁니다: %s\n' "$path"
+                failures=$((failures + 1))
                 continue
             fi
-
-            rm -rf -- "$release"
-            echo "삭제 완료: 이전 Codex 패키지: $release"
-            deleted_release_count=$((deleted_release_count + 1))
-        done
+            if find -P "$path" -xdev -mindepth 1 -delete && rmdir -- "$path"; then
+                count=$((count + 1))
+                printf '삭제 완료: %s\n' "$path"
+            else
+                failures=$((failures + 1))
+                printf '삭제 실패: %s\n' "$path" >&2
+            fi
+        elif find -P "$path" -xdev -mindepth 1 -delete; then
+            count=$((count + 1))
+            printf '비우기 완료: %s\n' "$path"
+        else
+            failures=$((failures + 1))
+            printf '일부 내용을 지우지 못했습니다: %s\n' "$path" >&2
+        fi
     done
-
-    DELETED_RELEASE_COUNT="$deleted_release_count"
-}
-
-show_targets() {
-    local label="$1"
-    shift
-    local target
-
-    echo
-    echo "삭제 대상으로 지정된 ${label} 경로:"
-    for target in "$@"; do
-        printf '  - %s\n' "$target"
-    done
-}
-
-cleanup_old_codex_releases() {
-    echo
-    echo "삭제 대상으로 지정된 이전 Codex 버전:"
-    for releases_dir in "${CODEX_RELEASES_DIRS[@]}"; do
-        printf '  - %s (현재 Codex 버전 제외)\n' "$releases_dir"
-    done
-
-    if ! ask_to_delete "이전 Codex 버전"; then
-        echo "이전 Codex 버전 삭제를 취소했습니다."
-        return
-    fi
-
-    delete_old_codex_releases
-    echo "이전 Codex 버전 정리가 완료되었습니다. 삭제한 패키지: ${DELETED_RELEASE_COUNT}개"
-}
-
-cleanup_other_cache() {
-    show_targets "기타 캐시" "${OTHER_CACHE_PATHS[@]}" "${APP_CACHE_PATHS[@]}"
-    echo "주의: 브라우저, Discord, Obsidian, GitHub Desktop을 먼저 종료하세요."
-
-    if ! ask_to_delete "기타 캐시"; then
-        echo "캐시 삭제를 취소했습니다."
-        return
-    fi
-
-    delete_paths "${OTHER_CACHE_PATHS[@]}" "${APP_CACHE_PATHS[@]}"
-    echo "기타 캐시 정리가 완료되었습니다. 삭제한 경로: ${DELETED_PATH_COUNT}개"
-}
-
-cleanup_conversations() {
-    show_targets "Codex 대화 내역" "${CONVERSATION_PATHS[@]}"
-    echo "주의: 삭제한 대화 내역은 복구할 수 없습니다."
-
-    if ! ask_to_delete "Codex 대화 내역"; then
-        echo "대화 내역 삭제를 취소했습니다."
-        return
-    fi
-
-    delete_paths "${CONVERSATION_PATHS[@]}"
-    echo "Codex 대화 내역 정리가 완료되었습니다. 삭제한 경로: ${DELETED_PATH_COUNT}개"
-}
-
-cleanup_all() {
-    local releases_dir
-    local target
-
-    echo
-    echo "전체 삭제 대상:"
-    for releases_dir in "${CODEX_RELEASES_DIRS[@]}"; do
-        printf '  - %s (현재 Codex 버전 제외)\n' "$releases_dir"
-    done
-    for target in "${OTHER_CACHE_PATHS[@]}" "${APP_CACHE_PATHS[@]}" "${CONVERSATION_PATHS[@]}"; do
-        printf '  - %s\n' "$target"
-    done
-    echo "주의: 앱을 먼저 종료하세요. Codex 대화 내역은 복구할 수 없습니다."
-
-    if ! ask_to_delete "전체 캐시와 대화 내역"; then
-        echo "전체 삭제를 취소했습니다."
-        return
-    fi
-
-    delete_old_codex_releases
-    delete_paths "${OTHER_CACHE_PATHS[@]}" "${APP_CACHE_PATHS[@]}" "${CONVERSATION_PATHS[@]}"
-    echo "전체 정리가 완료되었습니다. 삭제한 경로: ${DELETED_PATH_COUNT}개, 이전 Codex 패키지: ${DELETED_RELEASE_COUNT}개"
+    printf '완료: %d개, 실패 또는 건너뜀: %d개\n' "$count" "$failures"
 }
 
 wait_for_cache_menu() {
@@ -280,23 +202,23 @@ while true; do
     echo "5. 돌아가기"
     echo "----------------------------------------------------"
     printf "선택: "
-    read -r choice
+    IFS= read -r choice || exit 0
 
     case "$choice" in
         1)
-            cleanup_old_codex_releases
+            cleanup 1
             wait_for_cache_menu
             ;;
         2)
-            cleanup_other_cache
+            cleanup 2
             wait_for_cache_menu
             ;;
         3)
-            cleanup_conversations
+            cleanup 3
             wait_for_cache_menu
             ;;
         4)
-            cleanup_all
+            cleanup 4
             wait_for_cache_menu
             ;;
         5) exit 0 ;;

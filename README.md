@@ -64,6 +64,7 @@ zsh 및 nvim의 아이콘과 특수문자 표시를 위해 D2Coding Nerd Font �
 
 - `scripts/cache_cleanup_start.sh`
   - 이전 Codex 버전, 기타 개발 도구/앱 캐시, Codex 대화 내역을 각각 선택해 삭제할 수 있습니다.
+  - 삭제 전에 존재하는 대상의 용량과 바로 아래 항목을 표시합니다. 기타 캐시는 Enter 또는 `y`로 비웁니다.
   - `전부 지우기`를 선택하면 위 항목을 한 번의 확인 후 함께 정리합니다.
   - 이전 Codex 버전을 지울 때 현재 standalone 버전은 유지합니다.
 
